@@ -1,0 +1,26 @@
+{
+ "starts": {
+  "table": "주택규모별 주택건설 착공실적(월계)",
+  "item": "착공실적",
+  "unit": "호",
+  "region_dim": "C1_NM",
+  "other_dims": {
+   "C2_NM": "'계'만 사용"
+  },
+  "tbl_id": "DT_MLTM_5388",
+  "first": "2011-01",
+  "last": "2026-09"
+ },
+ "completions": {
+  "table": "주택규모별 주택건설 준공실적(월계)",
+  "item": "사용검사실적",
+  "unit": "호",
+  "region_dim": "C1_NM",
+  "other_dims": {
+   "C2_NM": "'계'만 사용"
+  },
+  "tbl_id": "DT_MLTM_5374",
+  "first": "2011-01",
+  "last": "2026-09"
+ }
+}
