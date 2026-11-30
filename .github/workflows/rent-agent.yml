@@ -1,0 +1,126 @@
+# 서울 월세 × 착공 시차 분석 에이전트
+# - 매일 06:23(한국시간)에 실행합니다. GitHub 예약 실행은 UTC 기준이라 '23 21 * * *' 입니다.
+#   과거 실거래를 다 모을 때까지는 매일 예산만큼 이어 받고, 다 모이면 25일마다 최근 3개월만 다시 받습니다.
+#   바뀐 자료가 없으면 커밋하지 않습니다.
+# - Actions 탭의 Run workflow 버튼으로 언제든 직접 실행할 수 있습니다(호출 예산을 바꿔 넣을 수 있음).
+# - 인증키는 저장소 Secret으로만 전달합니다: DATA_GO_KR_KEY, KOSIS_API_KEY (필수), ECOS_API_KEY, RONE_API_KEY (선택).
+#   키가 없으면 그 자료만 건너뛰고 저장된 자료로 화면을 다시 만듭니다(실패로 끝나지 않음).
+name: Rent Supply Lag Agent
+
+on:
+  schedule:
+    - cron: '23 21 * * *'
+  workflow_dispatch:
+    inputs:
+      max_calls:
+        description: '이번 실행의 실거래 API 호출 예산 (비우면 설정값)'
+        required: false
+        default: ''
+  push:
+    branches: [main]
+    paths:
+      - 'scripts/**'
+      - 'config/**'
+      - 'tests/**'
+      - '.github/workflows/rent-agent.yml'
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: rent-agent
+  cancel-in-progress: false
+
+jobs:
+  update:
+    name: Collect, analyze, publish
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    outputs:
+      pages: ${{ steps.pages.outputs.mode }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v5
+
+      - name: Show Python version
+        run: python3 --version
+
+      - name: Test calculation rules
+        run: python3 -m unittest discover -s tests -v
+
+      - name: Collect public data and rebuild dashboard
+        env:
+          DATA_GO_KR_KEY: ${{ secrets.DATA_GO_KR_KEY }}
+          KOSIS_API_KEY: ${{ secrets.KOSIS_API_KEY }}
+          ECOS_API_KEY: ${{ secrets.ECOS_API_KEY }}
+          RONE_API_KEY: ${{ secrets.RONE_API_KEY }}
+          MAX_CALLS: ${{ github.event.inputs.max_calls }}
+        run: |
+          if [ -n "$MAX_CALLS" ]; then
+            python3 -u scripts/agent.py --max-calls "$MAX_CALLS"
+          else
+            python3 -u scripts/agent.py
+          fi
+
+      - name: Commit updated data
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A data dashboard README.md
+          if git diff --cached --quiet; then
+            echo "바뀐 내용이 없습니다."
+            exit 0
+          fi
+          git commit -m "Data update $(TZ=Asia/Seoul date +%Y-%m-%d)"
+          for attempt in 1 2 3; do
+            if ! git pull --rebase origin main; then
+              git rebase --abort || true
+              echo "::error::main에 겹치는 수정이 있어 자동으로 합치지 못했습니다. 다시 실행해 주세요."
+              exit 1
+            fi
+            if git push origin HEAD:main; then
+              exit 0
+            fi
+            sleep $((attempt * 5))
+          done
+          echo "::error::3번 시도했지만 push하지 못했습니다."
+          exit 1
+
+      - name: Check GitHub Pages mode
+        id: pages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mode=$(gh api "repos/${GITHUB_REPOSITORY}/pages" --jq .build_type 2>/dev/null || echo "none")
+          echo "mode=${mode}" >> "$GITHUB_OUTPUT"
+          case "$mode" in
+            workflow) echo "GitHub Pages: Actions 배포 방식 → 이 워크플로가 게시합니다." ;;
+            legacy)   echo "GitHub Pages: 브랜치 배포 방식 → 방금 커밋으로 GitHub가 자동 게시합니다." ;;
+            *)        echo "::notice::GitHub Pages가 꺼져 있습니다. Settings → Pages에서 켜면 대시보드가 게시됩니다." ;;
+          esac
+
+      - name: Assemble site for Pages
+        if: steps.pages.outputs.mode == 'workflow'
+        run: python3 scripts/agent.py --build-site
+
+      - name: Upload Pages artifact
+        if: steps.pages.outputs.mode == 'workflow'
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: _site
+
+  deploy:
+    name: Deploy to GitHub Pages
+    needs: update
+    if: needs.update.outputs.pages == 'workflow'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy
+        id: deployment
+        uses: actions/deploy-pages@v5

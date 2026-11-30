@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<response><header><resultCode>00</resultCode><resultMsg>NORMAL SERVICE.</resultMsg></header><body><items>
+<item><건축년도>2001</건축년도><년>2015</년><법정동>사직동</법정동><보증금액>     20,000</보증금액><아파트>광화문풍림스페이스본</아파트><월>3</월><월세금액>     80</월세금액><일>5</일><전용면적>84.12</전용면적><지번>9</지번><지역코드>11110</지역코드><층>8</층></item>
+</items><numOfRows>10</numOfRows><pageNo>1</pageNo><totalCount>1</totalCount></body></response>

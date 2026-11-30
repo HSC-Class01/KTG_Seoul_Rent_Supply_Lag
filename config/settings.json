@@ -1,0 +1,50 @@
+{
+  "title": "주택 착공 시차로 본 서울 아파트 월세 상승 분석 에이전트",
+  "repo_url": "https://github.com/HSC-Class01/KTG_Seoul_Rent_Supply_Lag",
+  "dashboard_url": "https://hsc-class01.github.io/KTG_Seoul_Rent_Supply_Lag/dashboard/",
+  "rent": {
+    "start_month": "2011-01",
+    "seoul_gu": {
+      "11110": "종로구", "11140": "중구", "11170": "용산구", "11200": "성동구", "11215": "광진구",
+      "11230": "동대문구", "11260": "중랑구", "11290": "성북구", "11305": "강북구", "11320": "도봉구",
+      "11350": "노원구", "11380": "은평구", "11410": "서대문구", "11440": "마포구", "11470": "양천구",
+      "11500": "강서구", "11530": "구로구", "11545": "금천구", "11560": "영등포구", "11590": "동작구",
+      "11620": "관악구", "11650": "서초구", "11680": "강남구", "11710": "송파구", "11740": "강동구"
+    },
+    "max_calls_per_run": 900,
+    "num_of_rows": 1000,
+    "refresh_recent_months": 3,
+    "refresh_every_days": 25,
+    "conversion_rate": 0.05
+  },
+  "supply": {
+    "kosis_org_id": "116",
+    "starts_tbl_id": "DT_MLTM_5388",
+    "completions_tbl_id": "DT_MLTM_5374",
+    "start_month": "2011-01",
+    "item_keyword": "호",
+    "years_per_request": 4
+  },
+  "macro": {
+    "ecos_stat_code": "722Y001",
+    "ecos_item_code": "0101000",
+    "start_month": "2010-01"
+  },
+  "rent_index": {
+    "rone_statbl_id": "",
+    "search_name": "월세가격지수"
+  },
+  "analysis": {
+    "max_lag_months": 72,
+    "min_overlap_months": 36,
+    "permutations": 1000,
+    "seed": 20261130,
+    "train_end": "2024-12",
+    "break_months": ["2021-06"]
+  },
+  "events": [
+    {"month": "2021-06", "label": "임대차 신고제 시행"},
+    {"month": "2025-06", "label": "신고 과태료 시작"},
+    {"month": "2025-10", "label": "10·15 대책"}
+  ]
+}
