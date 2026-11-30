@@ -1,12 +1,15 @@
 """서울 아파트 전월세 실거래 수집·정리 (국토교통부 '아파트 전월세 실거래가 자료' API).
 
 - 요청 단위: 구(법정동 코드 앞 5자리) × 계약년월. 한 달은 25개 구를 모두 받아야 저장합니다.
+- 한 번 실행에 호출 수(max_calls_per_run)와 시간(max_minutes_per_run) 한도를 둡니다. 한도에 닿으면
+  받은 달까지만 저장하고 멈춰, 워크플로가 시간 초과로 끊겨 받은 자료를 잃는 일이 없게 합니다.
 - 계약 한 건씩은 저장하지 않고(서울만 매달 1만 건 이상), 구·월 단위 요약값만 저장합니다.
 - 월세 지표는 '신규' 계약(계약구분 필드가 없는 2021년 6월 이전 계약은 '구분 없음'으로 포함)의
   전용면적당 환산 월세 중앙값입니다.
 
     환산 월세(만원/㎡) = (월세 + 보증금 × r / 12) / 전용면적      (r: 전월세 전환율, 설정값)
 """
+import time
 import xml.etree.ElementTree as ET
 from datetime import date
 
@@ -121,11 +124,11 @@ def summarize(rows, conversion_rate):
 
 # ---------------------------------------------------------------- fetch
 
-def fetch_gu_month(key, lawd_cd, month, num_rows, budget):
-    """구 하나 × 한 달. 반환: (계약 목록, 사용한 호출 수). budget이 모자라면 None."""
+def fetch_gu_month(key, lawd_cd, month, num_rows, budget, deadline=None):
+    """구 하나 × 한 달. 반환: (계약 목록, 사용한 호출 수). 호출 예산이나 시간(deadline)이 모자라면 목록 대신 None."""
     rows, page, calls = [], 1, 0
     while True:
-        if calls >= budget:
+        if calls >= budget or (deadline is not None and time.monotonic() >= deadline):
             return None, calls
         raw = http_get(URL, {"serviceKey": key, "LAWD_CD": lawd_cd, "DEAL_YMD": compact(month),
                              "pageNo": page, "numOfRows": num_rows}, secrets=(key,))
@@ -161,26 +164,35 @@ def collect(key, cfg, max_calls=None, today=None):
         log("실거래: 새로 받을 달이 없습니다.")
         return []
     budget = max_calls or cfg["max_calls_per_run"]
+    minutes = cfg.get("max_minutes_per_run", 40)
+    run_start = time.monotonic()
+    deadline = run_start + minutes * 60
     gu = cfg["seoul_gu"]
     per_month = len(gu) + 5  # 페이지가 넘치는 구를 고려한 여유
     refresh_targets = {m for m in months if m in state.get("done", {})}
     gu_rows = {(r["month"], r["gu_code"]): r for r in read_csv(GU_FILE)}
     city_rows = {r["month"]: r for r in read_csv(CITY_FILE)}
-    changed, used = [], 0
+    changed, used, slowest = [], 0, 0.0
     for month in months:
         if budget - used < per_month:
             log(f"실거래: 이번 실행 호출 예산({budget}회)을 다 써서 멈춥니다. 다음 실행에서 이어 받습니다.")
             break
+        # 지금까지 가장 오래 걸린 달만큼 시간이 남아 있지 않으면, 중간에 끊기기 전에 멈춥니다.
+        if time.monotonic() + slowest >= deadline:
+            log(f"실거래: 이번 실행 시간 한도({minutes}분)에 가까워 멈춥니다. 다음 실행에서 이어 받습니다.")
+            break
+        started = time.monotonic()
         month_rows, ok = [], True
         for code, name in gu.items():
             try:
-                rows, calls = fetch_gu_month(key, code, month, cfg["num_of_rows"], budget - used)
+                rows, calls = fetch_gu_month(key, code, month, cfg["num_of_rows"], budget - used, deadline)
             except ApiError as e:
                 warn(f"실거래 {month} {name}: {e}. 이번 실행을 멈춥니다.")
                 ok = False
                 break
             used += calls
             if rows is None:
+                log(f"실거래 {month}: 호출 예산이나 시간 한도에 닿아, 이 달은 다음 실행에서 처음부터 다시 받습니다.")
                 ok = False
                 break
             month_rows.extend(rows)
@@ -188,10 +200,11 @@ def collect(key, cfg, max_calls=None, today=None):
                                       **summarize(rows, cfg["conversion_rate"])}
         if not ok:
             break
+        slowest = max(slowest, time.monotonic() - started)
         city_rows[month] = {"month": month, **summarize(month_rows, cfg["conversion_rate"])}
         state.setdefault("done", {})[month] = {"n_all": len(month_rows)}
         changed.append(month)
-        log(f"실거래 {month}: {len(month_rows):,}건 (누적 호출 {used}회)")
+        log(f"실거래 {month}: {len(month_rows):,}건 (누적 호출 {used}회, {(time.monotonic() - run_start) / 60:.1f}분 경과)")
     if changed:
         if due and refresh_targets <= set(changed):
             state["last_refresh"] = (today or now_kst().date()).isoformat()

@@ -8,6 +8,7 @@ import math
 import random
 import sys
 import tempfile
+import types
 import unittest
 from datetime import date
 from pathlib import Path
@@ -99,6 +100,43 @@ class RtmsPlanAndCollect(unittest.TestCase):
             finally:
                 rtms.GU_FILE, rtms.CITY_FILE, rtms.STATE_FILE = saved
                 rtms.http_get = orig
+
+    def _collect_with_clock(self, cfg, minutes_per_call):
+        """가짜 시계로 collect 실행: 호출 한 번마다 minutes_per_call분이 흐릅니다."""
+        page = (FIX / "rtms_page.xml").read_bytes()
+        clock, calls = {"t": 0.0}, []
+
+        def fake_get(url, params, **kw):
+            calls.append(params)
+            clock["t"] += minutes_per_call * 60
+            return page
+
+        saved = (rtms.GU_FILE, rtms.CITY_FILE, rtms.STATE_FILE, rtms.http_get, rtms.time)
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            rtms.GU_FILE, rtms.CITY_FILE, rtms.STATE_FILE = tmp / "gu.csv", tmp / "city.csv", tmp / "state.json"
+            rtms.http_get = fake_get
+            rtms.time = types.SimpleNamespace(monotonic=lambda: clock["t"])
+            try:
+                changed = rtms.collect("TESTKEY", cfg, today=date(2026, 1, 15))
+                state = common.load_json(rtms.STATE_FILE, {"done": {}})
+            finally:
+                rtms.GU_FILE, rtms.CITY_FILE, rtms.STATE_FILE, rtms.http_get, rtms.time = saved
+        return changed, calls, state
+
+    def test_collect_stops_before_time_limit(self):
+        # 한 달(25개 구)에 25분 → 한도 60분이면 두 달(50분) 뒤, 셋째 달은 75분이 될 것이라 시작하지 않습니다.
+        cfg = dict(CFG["rent"], start_month="2025-09", max_calls_per_run=1000, max_minutes_per_run=60)
+        changed, calls, state = self._collect_with_clock(cfg, minutes_per_call=1)
+        self.assertEqual(changed, ["2025-12", "2025-11"])
+        self.assertEqual(len(calls), 50)
+        self.assertEqual(sorted(state["done"]), ["2025-11", "2025-12"])
+
+    def test_collect_drops_month_cut_by_time_limit(self):
+        # 한도 10분: 첫 달을 시작했지만 10개 구에서 시간이 다 됨 → 그 달은 저장하지 않고 다음 실행에서 처음부터
+        cfg = dict(CFG["rent"], start_month="2025-09", max_calls_per_run=1000, max_minutes_per_run=10)
+        changed, calls, state = self._collect_with_clock(cfg, minutes_per_call=1)
+        self.assertEqual((changed, len(calls), state["done"]), ([], 10, {}))
 
 
 class KosisAndMacro(unittest.TestCase):

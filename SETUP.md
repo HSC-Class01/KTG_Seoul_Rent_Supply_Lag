@@ -11,11 +11,13 @@
 | `ECOS_API_KEY` | [한국은행 ECOS](https://ecos.bok.or.kr/api/) | 로그인 → 인증키 신청 | 선택 |
 | `RONE_API_KEY` | [한국부동산원 R-ONE](https://www.reb.or.kr/r-one/portal/openapi/openApiDevPage.do) | 로그인 → Open API 인증키 발급 | 선택 |
 
-공공데이터포털 활용신청 화면에 **하루 호출 한도**(트래픽)가 나옵니다. `config/settings.json`의 `rent.max_calls_per_run`(기본 900)이 그 한도보다 작아야 합니다.
+공공데이터포털 활용신청 화면에 **하루 호출 한도**(트래픽, 개발계정 10,000회)가 나옵니다. `config/settings.json`의 `rent.max_calls_per_run`(기본 3,000)이 그 한도보다 작아야 합니다. 한 번 실행의 실거래 수집은 `rent.max_minutes_per_run`(기본 40분) 안에서 받은 달까지만 저장하고 멈추므로, 워크플로 시간 제한(60분)에 걸려 받은 자료를 잃지 않습니다.
 
 ## 2. Secret 등록
 
 저장소 **Settings → Secrets and variables → Actions → New repository secret** 에서 위 표의 이름 그대로 하나씩 등록합니다.
+
+조직 Secret(Organization secret)으로 등록해도 되지만, 그때는 Secret의 **Repository access** 에 이 저장소(`KTG_Seoul_Rent_Supply_Lag`)를 넣어야 워크플로가 읽을 수 있습니다(조직 Secret은 공개 저장소에서만 쓸 수 있음). 다른 저장소에는 열어 둘 필요가 없으니 *Selected repositories* 로 이 저장소만 고르는 것을 권합니다. 저장소 Settings → Secrets and variables → Actions 화면에서 *Repository secrets* 나 *Organization secrets* 목록에 이름이 보이면 된 것입니다.
 
 ## 3. 권한과 GitHub Pages
 
@@ -25,7 +27,7 @@
 ## 4. 실행과 확인
 
 1. **Actions → Rent Supply Lag Agent → Run workflow** 를 누릅니다.
-2. 과거 실거래(2011년 1월~지난달, 약 190개월 × 25개 구)는 한 번에 다 받지 않습니다. 실행할 때마다 호출 예산만큼 최근 달부터 채우고, 매일 06:23(한국시간) 자동 실행으로 이어 받습니다. 기본 예산(900회)이면 약 일주일 걸립니다. 하루 한도가 넉넉하면 Run workflow의 호출 예산 칸에 더 큰 값을 넣어 빨리 채울 수 있습니다.
+2. 과거 실거래(2018년 1월~지난달, 2026년 10월 기준 106개월 × 25개 구, 호출 약 3천 회)는 실행할 때마다 호출 예산(3,000회)과 시간 한도(40분) 안에서 최근 달부터 채웁니다. 한 번에 다 못 받으면 매일 06:23(한국시간) 자동 실행이 이어 받고, 기다리기 싫으면 Run workflow를 한 번 더 누르면 됩니다. 왜 2018년부터인지는 README의 '데이터'에 있습니다.
 3. 착공·준공과 기준금리는 첫 실행에서 바로 받습니다. 분석은 월세 상승률이 36개월 이상 쌓이면 시작됩니다.
 4. 대시보드: `https://hsc-class01.github.io/KTG_Seoul_Rent_Supply_Lag/dashboard/`
 
