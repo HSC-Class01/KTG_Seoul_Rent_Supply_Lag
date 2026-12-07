@@ -275,7 +275,8 @@ def run(cfg):
     })
     result["model"] = fit_model(rent_g, x_starts, best["lag"], rate_d12)
     result["oos"] = out_of_sample(rent_g, x_starts, rate_d12, a)
-    result["panel"] = panel(index_rows, starts_rows, a, best["lag"])
+    result["panel"] = None
+    result["enhanced"] = enhanced(rent_g, x_starts, x_comps, rate_d12, a)
     return result
 
 
@@ -343,6 +344,93 @@ def panel(index_rows, starts_rows, a, k_seoul):
         return None
     return {"regions": regions, "ccf": out, "best": best_negative(out),
             "at_seoul_lag": next((r for r in out if r["lag"] == k_seoul), None)}
+
+
+
+def common_months(x, y, max_lag, rate=None):
+    return [t for t in sorted(y) if (rate is None or t in rate)
+            and all(add_months(t, -k) in x for k in range(max_lag + 1))]
+
+
+def partial_scan(x, y, rate, max_lag, minimum):
+    """Partial correlation on identical months, removing contemporaneous rate changes."""
+    ts = common_months(x, y, max_lag, rate)
+    if len(ts) < minimum:
+        return []
+    Z = [[1.0, rate[t]] for t in ts]
+    def residual(v):
+        f = ols(Z, v)
+        return [a - sum(b*z for b,z in zip(f["beta"], row)) for a,row in zip(v,Z)] if f else None
+    yr = residual([y[t] for t in ts])
+    if yr is None:
+        return []
+    out = []
+    for k in range(max_lag + 1):
+        xr = residual([x[add_months(t,-k)] for t in ts])
+        r = pearson(xr, yr) if xr is not None else None
+        if r is not None:
+            out.append({"lag": k, "r": round(r,4), "n": len(ts)})
+    return out
+
+
+def hac_fit(X, y, bandwidth=12):
+    """Newey-West Bartlett HAC covariance; assumes contiguous monthly rows."""
+    f = ols(X,y)
+    if not f:
+        return None
+    n,p = len(y),len(X[0])
+    bread = inverse([[sum(row[i]*row[j] for row in X) for j in range(p)] for i in range(p)])
+    u = [[v*(target-sum(b*z for b,z in zip(f["beta"],row))) for v in row] for row,target in zip(X,y)]
+    M = [[sum(row[i]*row[j] for row in u) for j in range(p)] for i in range(p)]
+    L = min(bandwidth,n-1)
+    for h in range(1,L+1):
+        w = 1-h/(L+1)
+        for i in range(p):
+            for j in range(p):
+                M[i][j] += w*sum(u[t][i]*u[t-h][j]+u[t-h][i]*u[t][j] for t in range(h,n))
+    se = [math.sqrt(max(0,sum(bread[i][j]*M[j][k]*bread[k][i] for j in range(p) for k in range(p))*n/(n-p))) for i in range(p)]
+    return {"bandwidth": L, "n": n, "terms": [{"coef":round(b,5),"hac_se":round(s,5),
+        "ci95":[round(b-1.96*s,5),round(b+1.96*s,5)]} for b,s in zip(f["beta"],se)]}
+
+
+def enhanced(g, x, c, rate, a):
+    K, N = a["max_lag_months"], a["min_overlap_months"]
+    # Supply-chain hypothesis predicts positive starts/completions association.
+    chain_ts = common_months(x,c,K)
+    chain = ccf(x,{t:c[t] for t in chain_ts},K,N)
+    out = {"starts_to_completions": max(chain,key=lambda r:r["r"]) if chain else None,
+           "chain_ccf":chain}
+    if rate is None:
+        return out
+    scan = partial_scan(x,g,rate,K,N)
+    best = best_negative(scan)
+    out.update({"controlled_ccf":scan,"controlled_best":best, "raw_ccf":ccf(x,{t:g[t] for t in common_months(x,g,K,rate)},K,N)})
+    if best:
+        ts = common_months(x,g,K,rate)
+        ts = longest_run(ts)
+        X, ts = design(ts,x,best["lag"],rate)
+        out["hac"] = hac_fit(X,[g[t] for t in ts]) if len(ts)>=N else None
+        out["hac_note"] = "탐색 후 선택한 시차의 조건부 신뢰구간이며 다중 시차 선택을 보정하지 않음"
+    # Holdout: same train-selected lag and identical test months, actual rate is conditional nowcast.
+    train = {t:v for t,v in g.items() if t<=a["train_end"]}
+    training = common_months(x,train,K,rate)
+    raw = best_negative(ccf(x,{t:train[t] for t in training},K,N))
+    if raw:
+        k=raw["lag"]
+        test=[t for t in sorted(g) if t>a["train_end"] and t in rate and add_months(t,-k) in x]
+        models={}
+        for name,r in [("supply_only",None),("with_rate",rate)]:
+            X,ts=design(training,x,k,r)
+            f=ols(X,[g[t] for t in ts]) if X else None
+            Xt,tt=design(test,x,k,r)
+            if f and tt:
+                pred={t:sum(b*v for b,v in zip(f["beta"],row)) for t,row in zip(tt,Xt)}
+                models[name]={"mae":round(sum(abs(pred[t]-g[t]) for t in tt)/len(tt),5),
+                              "pred":rounded(pred)}
+        if len(models)==2:
+            out["comparison"]={"lag":k,"n":len(test),"first":test[0],"last":test[-1],**models,
+                "note":"검증월 실제 금리를 사용한 조건부 추정이며 미래 금리 예측은 아님"}
+    return out
 
 
 def latest_block(level, g, s12, xs, share, city):

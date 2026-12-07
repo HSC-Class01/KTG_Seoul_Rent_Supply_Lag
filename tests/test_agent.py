@@ -312,5 +312,23 @@ class Outputs(unittest.TestCase):
         self.assertEqual(common.mask("url?serviceKey=ab%2Bcd%3D%3D failed", "ab+cd=="), "url?serviceKey=*** failed")
 
 
+class SeoulValidation(unittest.TestCase):
+    def test_partial_scan_removes_rate(self):
+        rng = random.Random(42)
+        months = [common.add_months("2010-01", i) for i in range(100)]
+        rate = {m:rng.random() for m in months}
+        x = {m:rng.random() for m in months}
+        y = {m:5*rate[m]-2*x[months[i-3]] for i,m in enumerate(months) if i>=3}
+        scan = analysis.partial_scan(x,y,rate,6,36)
+        self.assertEqual(analysis.best_negative(scan)["lag"],3)
+        self.assertAlmostEqual(analysis.best_negative(scan)["r"],-1)
+        self.assertEqual(len({r["n"] for r in scan}),1)
+
+    def test_hac_exact_fit(self):
+        X = [[1.,float(i)] for i in range(40)]
+        f = analysis.hac_fit(X,[3-2*i for i in range(40)])
+        self.assertAlmostEqual(f["terms"][1]["coef"],-2)
+        self.assertAlmostEqual(f["terms"][1]["hac_se"],0)
+
 if __name__ == "__main__":
     unittest.main()
