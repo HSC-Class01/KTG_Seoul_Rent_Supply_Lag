@@ -88,12 +88,18 @@ PAGE = r"""<!doctype html>
 
 <section id="ccfSec" hidden>
   <h2>시차별 상관</h2>
-  <p class="sub">막대 하나가 '착공 k개월 전'과 '월세 상승률'의 상관계수입니다. 점선 밖이면 우연으로 보기 어려운 크기(±2/√n, 대략적 기준)입니다.</p>
+  <p class="sub">막대 하나가 '착공 k개월 전'과 '월세 상승률'의 상관계수입니다. 자기상관과 시차 탐색 때문에 단순 상관 크기만으로 유의성을 판단할 수 없습니다.</p>
   <div class="panel"><div id="ccf"></div>
     <ul class="legend"><li><i style="background:var(--green)"></i>착공</li><li><i style="background:var(--blue)"></i>준공</li><li><i style="background:var(--red)"></i>가장 음의 상관(착공)</li></ul>
   </div>
 </section>
 
+<section id="enhancedSec" hidden>
+  <h2>서울 공급 시차 심화 검증</h2>
+  <p class="sub">같은 분석 기간에서 기준금리 전년 대비 변화를 제거한 부분상관과 착공·준공의 연결을 비교합니다.</p>
+  <div class="panel tablewrap"><table><thead><tr><th>검증 항목</th><th>결과</th></tr></thead><tbody id="enhancedBody"></tbody></table><div id="enhancedChart"></div></div>
+  <p class="note">HAC 신뢰구간은 월별 자기상관을 12개월까지 보정한 근사치이며 시차 선택 자체를 보정하지 않습니다. 실제 검증월 금리를 이용한 조건부 추정은 미래 금리까지 예측하는 모델이 아닙니다. 정책 효과는 별도로 추정하지 않습니다.</p>
+</section>
 <section id="levelSec" hidden>
   <h2>서울 월세 수준과 월세 비중</h2>
   <p class="sub">신규 월세 계약의 ㎡당 환산 월세 중앙값과, 전체 전월세 계약 중 월세 계약의 비중입니다.</p>
@@ -167,11 +173,11 @@ PAGE = r"""<!doctype html>
     const b = R.best, rb = R.robust, bc = R.best_completions, m = R.model, o = R.oos;
     const cards = [
       ['가장 강한 시차(착공)', `${b.lag}개월`, `약 ${(b.lag / 12).toFixed(1)}년 · r = ${b.r.toFixed(2)} · n = ${b.n}`],
-      ['우연일 확률(p값)', R.p_value == null ? '–' : R.p_value.toFixed(3), `가짜 착공 계열 ${R.params.permutations}개와 비교 · 단측`],
+      ['대리 계열 검정 p값', R.p_value == null ? '–' : R.p_value.toFixed(3), `가짜 착공 계열 ${R.params.permutations}개와 비교 · 단측`],
       ['수집 방식 변경 구간 제외', rb ? `${rb.lag}개월` : '–', rb ? `r = ${rb.r.toFixed(2)} · n = ${rb.n}` : ''],
       ['가장 강한 시차(준공)', bc ? `${bc.lag}개월` : '–', bc ? `r = ${bc.r.toFixed(2)} · n = ${bc.n}` : '준공 자료 없음'],
     ];
-    if (m) cards.push(['회귀 계수(착공)', m.terms[1].coef.toFixed(3), `표준오차 ${m.terms[1].se.toFixed(3)} · R² ${m.r2 == null ? '–' : m.r2.toFixed(2)}`]);
+    if (m) cards.push(['회귀 계수(착공)', m.terms[1].coef.toFixed(3), `단순 표준오차 ${m.terms[1].se.toFixed(3)} (자기상관 미보정) · R² ${m.r2 == null ? '–' : m.r2.toFixed(2)}`]);
     if (o) cards.push(['예측 검증 오차', pct(o.mae), `${ym(o.test_first)}~${ym(o.test_last)} · 그대로 두기 ${pct(o.mae_naive)}`]);
     if (R.latest) cards.push(['최근 월세 상승률', pct(R.latest.rent_yoy), `${ym(R.latest.month)} · ㎡당 ${won(R.latest.conv_rent_m2)}`]);
     cards.forEach(([k, v, d]) => { const c = document.createElement('div'); c.className = 'card';
@@ -251,7 +257,7 @@ PAGE = r"""<!doctype html>
     const sy = (r) => T + (1 - r) / 2 * (H - T - B);
     [-1, -0.5, 0, 0.5, 1].forEach((r) => { svg.appendChild(el('line', { x1: L, x2: W - Rt, y1: sy(r), y2: sy(r), stroke: r === 0 ? '#9AA19D' : '#D8D3C7' }));
       svg.appendChild(el('text', { x: L - 6, y: sy(r) + 4, 'text-anchor': 'end', class: 'tick' }, r.toFixed(1))); });
-    [R.band, -R.band].forEach((b) => svg.appendChild(el('line', { x1: L, x2: W - Rt, y1: sy(b), y2: sy(b), stroke: '#5E6662', 'stroke-dasharray': '4 4' })));
+
     for (let k = 0; k <= maxLag; k += 12) svg.appendChild(el('text', { x: sx(k), y: H - 12, 'text-anchor': 'middle', class: 'tick' }, `${k / 12}년`));
     const bw = (W - L - Rt) / (maxLag + 1) * 0.42;
     (R.ccf_completions || []).forEach((r) => svg.appendChild(el('rect', { x: sx(r.lag) + 1, width: bw, y: Math.min(sy(0), sy(r.r)), height: Math.abs(sy(r.r) - sy(0)), fill: '#3C6E91', opacity: 0.55 })));
@@ -259,6 +265,28 @@ PAGE = r"""<!doctype html>
     $('ccf').appendChild(svg);
   }
 
+  if (R.enhanced) {
+    const e=R.enhanced, b=e.controlled_best, c=e.starts_to_completions, h=e.hac, p=e.comparison;
+    $('enhancedSec').hidden=false;
+    const rows=[
+      ['착공 → 준공 (최대 양의 상관)',c ? c.lag+'개월 · r = '+c.r.toFixed(3)+' · n = '+c.n : '자료 부족'],
+      ['금리 통제 후 착공 → 월세',b ? b.lag+'개월 · 부분상관 = '+b.r.toFixed(3)+' · n = '+b.n : '자료 부족'],
+      ['착공 계수 HAC 95% 구간',h ? h.terms[1].ci95.join(' ~ ')+' (탐색적)' : '자료 부족'],
+      ['검증 오차: 착공만',p ? (p.supply_only.mae*100).toFixed(2)+'%p' : '자료 부족'],
+      ['검증 오차: 착공 + 금리',p ? (p.with_rate.mae*100).toFixed(2)+'%p' : '자료 부족'],
+    ];
+    rows.forEach(row=>{const tr=document.createElement('tr');row.forEach(v=>{const td=document.createElement('td');td.textContent=v;tr.appendChild(td)});$('enhancedBody').appendChild(tr)});
+    if (e.controlled_ccf && e.controlled_ccf.length) {
+      const W=960,H=250,L=48,B=30,T=12;
+      const svg=el('svg',{viewBox:'0 0 960 250',role:'img','aria-label':'금리 통제 전후 시차별 상관'});
+      const sx=k=>L+k/R.params.max_lag_months*(W-L-20), sy=r=>T+(1-r)/2*(H-T-B);
+      [-1,-.5,0,.5,1].forEach(r=>{svg.appendChild(el('line',{x1:L,x2:W-20,y1:sy(r),y2:sy(r),stroke:'#D8D3C7'}));svg.appendChild(el('text',{x:L-6,y:sy(r)+4,'text-anchor':'end',class:'tick'},r))});
+      for(let k=0;k<=R.params.max_lag_months;k+=12)svg.appendChild(el('text',{x:sx(k),y:H-8,'text-anchor':'middle',class:'tick'},k+'개월'));
+      [[e.raw_ccf,'#183D3D'],[e.controlled_ccf,'#9E4537']].forEach(([rs,color])=>svg.appendChild(el('polyline',{points:rs.map(v=>sx(v.lag)+','+sy(v.r)).join(' '),fill:'none',stroke:color,'stroke-width':2})));
+      $('enhancedChart').appendChild(svg);
+      const legend=document.createElement('p');legend.textContent='녹색: 기존 상관 / 적색: 금리 통제 부분상관';$('enhancedChart').appendChild(legend);
+    }
+  }
   // level & share
   if (entries(S.rent_level).length) {
     $('levelSec').hidden = false;
